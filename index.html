@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pro Odds Dashboard</title>
+<style>
+body{margin:0;font-family:Arial;background:#0b1220;color:#e5e7eb}
+header{background:#020617;padding:14px;text-align:center;border-bottom:1px solid #1f2933}
+h1{margin:0;font-size:20px}
+main{padding:12px;padding-bottom:80px;max-width:1200px;margin:auto}
+.card{background:#020617;border:1px solid #1f2933;border-radius:12px;margin-bottom:12px;box-shadow:0 0 20px rgba(0,0,0,.4);overflow:hidden}
+.card-header{padding:12px;font-weight:bold;cursor:pointer;background:#020617;display:flex;justify-content:space-between;align-items:center}
+.card-content{padding:12px;display:none}
+.card.open .card-content{display:block}
+button{padding:8px 10px;border-radius:8px;border:none;font-weight:bold;cursor:pointer}
+input,select{padding:8px;border-radius:6px;border:none}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px;text-align:center;border-bottom:1px solid #1f2933}
+tr:hover{background:#111827}
+.favorite{color:#facc15;font-weight:bold}
+.bottom-nav{position:fixed;bottom:0;left:0;right:0;background:#020617;border-top:1px solid #1f2933;display:flex;justify-content:space-around;padding:8px 0}
+.bottom-nav button{background:none;color:#e5e7eb;font-size:13px}
+.setting-row{margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.odds-up{color:#22c55e;font-weight:bold}
+.odds-down{color:#ef4444;font-weight:bold}
+.value-badge{background:#16a34a;padding:3px 6px;border-radius:6px;font-size:12px;margin-left:6px}
+.tab{display:block}
+.hidden{display:none}
+@media(max-width:700px){table,thead,tbody,tr,td{display:block}thead{display:none}tr{margin-bottom:10px;border:1px solid #1f2933;border-radius:10px}td{text-align:right;padding-left:50%;position:relative}td:before{content:attr(data-label);position:absolute;left:10px;opacity:.7}}
+</style>
+</head>
+<body>
+<header>
+<h1>💎 Pro Sportfogadó Dashboard</h1>
+<div id="status">Adatok töltése…</div>
+</header>
+
+<main>
+<section id="home" class="tab">
+<div class="card open" id="card-top3">
+<div class="card-header" onclick="toggleCard('card-top3')">🎯 Napi Top 3 ajánlás <span>▼</span></div>
+<div class="card-content">
+<table><tbody id="top3"></tbody></table>
+</div>
+</div>
+
+<div class="card open" id="card-matches">
+<div class="card-header" onclick="toggleCard('card-matches')">🔥 Meccsek <span>▼</span></div>
+<div class="card-content">
+<table>
+<thead><tr><th>Meccs</th><th>Odds</th><th>AI %</th><th>Tét</th><th>⭐</th></tr></thead>
+<tbody id="matches"></tbody>
+</table>
+</div>
+</div>
+
+<div class="card" id="card-favorites">
+<div class="card-header" onclick="toggleCard('card-favorites')">⭐ Kedvencek <span>▼</span></div>
+<div class="card-content">
+<table><tbody id="favorites"></tbody></table>
+</div>
+</div>
+
+<div class="card" id="card-stats">
+<div class="card-header" onclick="toggleCard('card-stats')">📈 Profit grafikon <span>▼</span></div>
+<div class="card-content">
+<canvas id="profitChart" height="200"></canvas>
+</div>
+</div>
+</section>
+
+<section id="notifications" class="tab hidden">
+<h2>🔔 Értesítési beállítások</h2>
+<div class="setting-row">
+<label>Meccs kezdési értesítés</label>
+<input type="checkbox" id="startNotify">
+</div>
+<div class="setting-row">
+<label>Napi top ajánlás</label>
+<input type="checkbox" id="dailyNotify">
+</div>
+<div class="setting-row">
+<label>Minimum odds:</label>
+<input type="number" id="minOddsNotify" value="2.0" step="0.1">
+</div>
+<button onclick="saveNotificationSettings()">Mentés</button>
+</section>
+</main>
+
+<div class="bottom-nav">
+<button onclick="openTab('home')">🏠 Főoldal</button>
+<button onclick="openTab('favorites')">⭐ Kedvencek</button>
+<button onclick="openTab('stats')">📊 Statisztika</button>
+<button onclick="openTab('notifications')">🔔 Értesítések</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const API_KEY = "08170e6b43fae419db2dcd0c77056410";
+const API_URL = `https://api.the-odds-api.com/v4/sports/upcoming/odds/?apiKey=${API_KEY}&regions=eu&markets=h2h&oddsFormat=decimal&dateFormat=iso`;
+
+let matches=[];
+let favorites=JSON.parse(localStorage.getItem("fav")||"[]");
+let notifySettings=JSON.parse(localStorage.getItem("notify")||"{}");
+let profitHistory=JSON.parse(localStorage.getItem("profit")||"[0]");
+let lastOdds={};
+
+function toggleCard(id){document.getElementById(id).classList.toggle("open");}
+function openTab(tab){document.querySelectorAll('.tab').forEach(t=>t.classList.add('hidden'));document.getElementById(tab).classList.remove('hidden');}
+function sportEmoji(key){if(!key)return"🏟"; if(key.includes("soccer"))return"⚽"; if(key.includes("basketball"))return"🏀"; if(key.includes("tennis"))return"🎾"; if(key.includes("hockey"))return"🏒"; return"🏟";}
+function aiConfidence(odds){return Math.min(95,Math.round(100/odds+50));}
+function recommendedStake(odds){return Math.max(300,Math.round(1500/odds));}
+function oddsClass(name,odds){if(!lastOdds[name]) return ""; if(odds>lastOdds[name]) return "odds-up"; if(odds<lastOdds[name]) return "odds-down"; return "";}
+function valueBadge(odds){if(odds>=3) return '<span class="value-badge">VALUE</span>'; return ''}
+function toggleFavorite(match){if(favorites.includes(match)) favorites=favorites.filter(f=>f!==match); else favorites.push(match); localStorage.setItem("fav",JSON.stringify(favorites)); renderFavorites(); renderMatches();}
+function renderMatches(){const table=document.getElementById("matches");table.innerHTML="";matches.slice(0,15).forEach(m=>{const star=favorites.includes(m.name)?"favorite":""; const oddsCls=oddsClass(m.name,m.odds); const tr=document.createElement("tr"); tr.innerHTML=`<td data-label="Meccs">${m.emoji} ${m.name} ${valueBadge(m.odds)}</td><td data-label="Odds" class="${oddsCls}">${m.odds.toFixed(2)}</td><td data-label="AI">${aiConfidence(m.odds)}%</td><td data-label="Tét">${recommendedStake(m.odds)} Ft</td><td data-label="Fav"><button class="${star}" onclick="toggleFavorite('${m.name}')">★</button></td>`; table.appendChild(tr); lastOdds[m.name]=m.odds;});}
+function renderFavorites(){const table=document.getElementById("favorites");table.innerHTML="";favorites.forEach(f=>{const tr=document.createElement("tr"); tr.innerHTML=`<td>${f}</td>`; table.appendChild(tr);});}
+function renderTop3(){const table=document.getElementById("top3");table.innerHTML="";matches.slice(0,3).forEach(m=>{const tr=document.createElement("tr");tr.innerHTML=`<td>${m.emoji} ${m.name} | Odds: ${m.odds.toFixed(2)}</td>`;table.appendChild(tr);});}
+function drawChart(){const ctx=document.getElementById('profitChart');new Chart(ctx,{type:'line',data:{labels:profitHistory.map((_,i)=>i+1),datasets:[{label:'Profit',data:profitHistory,borderColor:'#22c55e'}]}});}
+function saveNotificationSettings(){notifySettings={start:document.getElementById("startNotify").checked,top:document.getElementById("dailyNotify").checked,odds:document.getElementById("minOddsNotify").value};localStorage.setItem("notify",JSON.stringify(notifySettings));alert("Mentve!");}
+function loadNotificationSettings(){document.getElementById("startNotify").checked=notifySettings.start||false;document.getElementById("dailyNotify").checked=notifySettings.top||false;document.getElementById("minOddsNotify").value=notifySettings.odds||"2";}
+
+async function fetchOdds(){
+ try{
+  document.getElementById("status").innerText="Adatok frissítése...";
+  const res=await fetch(API_URL);
+  const data=await res.json();
+  matches=[];
+  data.forEach(g=>{
+   const prices=g.bookmakers?.[0]?.markets?.[0]?.outcomes?.map(o=>o.price);
+   if(!prices||prices.length<2)return;
+   matches.push({name:`${g.home_team} - ${g.away_team}`,odds:Math.max(...prices),emoji:sportEmoji(g.sport_key)});
+  });
+  matches.sort((a,b)=>b.odds-a.odds);
+  renderMatches(); renderFavorites(); renderTop3(); loadNotificationSettings(); drawChart();
+  document.getElementById("status").innerText=`Meccsek: ${matches.length}`;
+ } catch(e){console.error(e);document.getElementById("status").innerText="API hiba";}
+}
+fetchOdds();
+</script>
+</body>
+</html>
